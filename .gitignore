@@ -1,0 +1,20 @@
+# dependencies
+node_modules/
+
+# environment and keys
+.env
+.env.*
+!.env.example
+
+# build output
+out/
+cache/
+broadcast/
+dist/
+.next/
+coverage/
+*.tsbuildinfo
+
+# os / editor
+.DS_Store
+.vscode/
