@@ -8,8 +8,9 @@ export type Strategy =
   | "robinhood";
 
 // Allocation = percent of the user's deployable funds per strategy (0-100). The remainder is idle cash.
-//  - stocks:     funds held as stock tokens on Robinhood Chain (directional alpha)
+//  - stocks:     funds held as stock tokens on Robinhood Chain
 //  - robinhood:  stock rotated into USDG and lent on Morpho (Robinhood Chain)
+//  - directional: not live (no order logic), so its cap is 0 in every tier
 export type Allocation = Record<Strategy, number>;
 
 export const STRATEGIES: Strategy[] = [
@@ -45,7 +46,7 @@ export const CAPS: Record<Tier, Allocation> = {
     carry: 40,
     lending: 40,
     hlp: 15,
-    directional: 10,
+    directional: 0,
     stocks: 70,
     robinhood: 100,
   },
@@ -53,7 +54,7 @@ export const CAPS: Record<Tier, Allocation> = {
     carry: 40,
     lending: 30,
     hlp: 25,
-    directional: 25,
+    directional: 0,
     stocks: 100,
     robinhood: 100,
   },
@@ -87,11 +88,14 @@ export type Verdict = { approved: boolean; reasons: string[] };
 const EPS = 0.01;
 // The stock slices are rounded to 0.1% each, so the chain-share and total checks need a little slack.
 const CHAIN_SHARE_TOLERANCE_PCT = 0.5;
+// The book stores real HLP equity, which drifts up with profit; rounding must not count as a cut.
+const HLP_SHRINK_TOLERANCE_PCT = 1;
 
 export type ProposalOpts = {
   initial?: boolean;
   // Share of the user's funds that sits on each chain. When given, the strategies
   // on that chain cannot add up to more than the funds actually deposited there.
+  // hubSharePct is the share that may be deployed (hub deposits minus the exit reserve).
   rhSharePct?: number;
   hubSharePct?: number;
 };
@@ -128,7 +132,7 @@ export function checkProposal(
     );
   }
   // HLP is locked for 4 days after each deposit, so it can only grow.
-  if (target.hlp < (current.hlp ?? 0) - EPS)
+  if (target.hlp < (current.hlp ?? 0) - HLP_SHRINK_TOLERANCE_PCT)
     reasons.push("hlp: cannot be reduced (illiquid, 4-day lockup)");
 
   // Funds can only be used on the chain they were deposited on.
@@ -143,7 +147,7 @@ export function checkProposal(
     const hl = HL_STRATEGIES.reduce((a, s) => a + (target[s] || 0), 0);
     if (hl > opts.hubSharePct + CHAIN_SHARE_TOLERANCE_PCT)
       reasons.push(
-        `Hyperliquid strategies: ${hl.toFixed(2)}% exceeds the ${opts.hubSharePct.toFixed(2)}% of funds deposited on Hyperliquid`,
+        `Hyperliquid strategies: ${hl.toFixed(2)}% exceeds the ${opts.hubSharePct.toFixed(2)}% of funds that may be deployed on Hyperliquid (the rest stays in the hub so you can exit)`,
       );
   }
 

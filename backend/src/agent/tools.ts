@@ -4,15 +4,10 @@ import {
   getFundingSnapshot,
   getRangeSignal,
 } from "../hyperliquid/market.js";
-import {
-  closeCarry,
-  getHlpEquity,
-  getLendingState,
-  hlpDeposit,
-  lendSupply,
-  lendWithdraw,
-  openCarry,
-} from "../hyperliquid/hl.js";
+import { getHlpEquity, getLendingState } from "../hyperliquid/hl.js";
+import { getRealPositions } from "../hyperliquid/positions.js";
+import { hubDeployPct } from "../config.js";
+import { executeHyperliquid } from "./hlExecute.js";
 import {
   CAPS,
   MAX_CHANGE_PER_CYCLE_PCT,
@@ -45,13 +40,6 @@ import {
   saveBook,
   type ActionRecord,
 } from "./state.js";
-
-// Demo-sized real actions on Hyperliquid testnet. The book (percentages) is what the dashboard shows;
-// real orders are intentionally small.
-const CARRY_DEMO_SIZE_ETH = "0.1";
-const DEMO_LEND_MAX_USD = 5;
-const DEMO_HLP_MAX_USD = 5;
-const MIN_LEND_USD = 1;
 
 // Used only if the live rate request fails. Last values seen on the testnet UI.
 const FALLBACK_LENDING_APY_PCT = 1.9;
@@ -154,7 +142,7 @@ export const toolDeclarations = [
     type: "function",
     name: "get_portfolio",
     description:
-      "The user's risk tier, deployable funds, how those funds split between Hyperliquid and Robinhood Chain, their stock-token holdings (with how much of each is already in USDG), current allocation (percent per strategy), the caps for their tier, and live lending and HLP state.",
+      "The user's mode (savings or goals), risk tier, deployable funds, how those funds split between Hyperliquid and Robinhood Chain, how much of the Hyperliquid funds may be deployed, the real Hyperliquid positions (lending, HLP, carry), their stock-token holdings (with how much of each is already in USDG), current allocation (percent per strategy), the caps for their tier, and the goal when the mode is goals.",
     parameters: {
       type: "object",
       properties: {
@@ -169,13 +157,14 @@ export const toolDeclarations = [
     type: "function",
     name: "propose_allocation",
     description:
-      "Propose a new target allocation (percent of deployable funds per strategy, remainder stays idle cash). The guardrails check it; if approved, the actions are executed. If rejected, the reasons are returned so you can propose a corrected allocation. Hyperliquid strategies can only use funds deposited on Hyperliquid. For stock tokens on Robinhood Chain, set the 'rotate' map instead of stocks/robinhood: it decides, per stock, how much sits in USDG on Morpho; the stocks and robinhood percentages are then computed for you.",
+      "Propose a new target allocation (percent of deployable funds per strategy, remainder stays idle cash). The guardrails check it; if approved, the actions are executed. If rejected, the reasons are returned so you can propose a corrected allocation. Hyperliquid strategies can only use funds deposited on Hyperliquid, and only the investable share. For stock tokens on Robinhood Chain, set the 'rotate' map instead of stocks/robinhood: it decides, per stock, how much sits in USDG on Morpho; the stocks and robinhood percentages are then computed for you.",
     parameters: {
       type: "object",
       properties: {
         carry: {
           type: "number",
-          description: "Delta-neutral carry on Hyperliquid, percent.",
+          description:
+            "Delta-neutral carry on Hyperliquid, percent. It is opened or closed in one go: set 0 to close, or a size to open; it is not resized afterwards.",
         },
         lending: {
           type: "number",
@@ -188,12 +177,12 @@ export const toolDeclarations = [
         },
         directional: {
           type: "number",
-          description: "Directional alpha on Hyperliquid, percent.",
+          description: "Not live. Always 0.",
         },
         rotate: {
           type: "object",
           description:
-            "Per stock held on Robinhood Chain: the percent (0 to 100) of that holding that should sit in USDG earning the Morpho rate. 0 keeps it as stock, 100 sells all of it into USDG. Include every stock the user holds, e.g. {\"PLTR\":100,\"AMZN\":50,\"NFLX\":0}.",
+            'Per stock held on Robinhood Chain: the percent (0 to 100) of that holding that should sit in USDG earning the Morpho rate. 0 keeps it as stock, 100 sells all of it into USDG. Include every stock the user holds, e.g. {"PLTR":100,"AMZN":50,"NFLX":0}.',
           properties: {
             TSLA: { type: "number" },
             AMZN: { type: "number" },
@@ -286,6 +275,11 @@ async function getPortfolio(args: Record<string, unknown>) {
   }
 
   const funds = await getFunds(book.totalUsd);
+  const deployPct = hubDeployPct();
+  const positions =
+    funds.split && funds.split.hubUsd > 0
+      ? await getRealPositions().catch(() => null)
+      : null;
   const rh = await getHoldings(user).catch(() => null);
   const recent = (await readDecisions(3)).map((d) => ({
     time: d.time,
@@ -302,6 +296,7 @@ async function getPortfolio(args: Record<string, unknown>) {
   const initial = STRATEGIES.every((s) => book.allocation[s] === 0);
 
   const base = {
+    mode: profile.mode,
     tier: book.tier,
     totalUsd: funds.usd,
     totalUsdSource: funds.source,
@@ -310,7 +305,24 @@ async function getPortfolio(args: Record<string, unknown>) {
           hyperliquidUsd: round2(funds.split.hubUsd),
           robinhoodUsd: round2(funds.split.rhUsd),
           hyperliquidSharePct: round1(funds.split.hubSharePct),
+          // Share of the whole portfolio that Hyperliquid strategies may use. The rest of the
+          // Hyperliquid deposits stays in the hub as an exit reserve.
+          hyperliquidInvestablePct: round1(
+            (funds.split.hubSharePct * deployPct) / 100,
+          ),
+          deployCapPct: deployPct,
           robinhoodSharePct: round1(funds.split.rhSharePct),
+        }
+      : null,
+    hyperliquidPositions: positions
+      ? {
+          lendingUsd: round2(positions.lendingUsd),
+          hlpUsd: round2(positions.hlpUsd),
+          hlpLockedUntil:
+            positions.hlpLockedUntilMs > Date.now()
+              ? new Date(positions.hlpLockedUntilMs).toISOString()
+              : null,
+          carryUsd: round2(positions.carryUsd),
         }
       : null,
     stockHoldings: rh
@@ -329,12 +341,15 @@ async function getPortfolio(args: Record<string, unknown>) {
                 : 0,
           }))
       : [],
-    goal: {
-      name: profile.goalName,
-      targetUsd: profile.targetUsd,
-      goalDate: profile.goalDate,
-      daysLeft,
-    },
+    goal:
+      profile.mode === "goals"
+        ? {
+            name: profile.goalName,
+            targetUsd: profile.targetUsd,
+            goalDate: profile.goalDate,
+            daysLeft,
+          }
+        : null,
     memoryNotes: profile.notes,
     recentDecisions: recent,
     allocationPct: book.allocation,
@@ -347,34 +362,14 @@ async function getPortfolio(args: Record<string, unknown>) {
   return { ...base, lending, hlp };
 }
 
-async function run(
-  actions: ActionRecord[],
-  name: string,
-  args: unknown,
-  simulated: boolean,
-  fn: () => Promise<unknown>,
-) {
-  try {
-    const result = simulated ? "simulated" : await fn();
-    actions.push({ name, args, result, simulated });
-  } catch (e) {
-    actions.push({
-      name,
-      args,
-      result: null,
-      simulated,
-      error: e instanceof Error ? e.message : String(e),
-    });
-  }
-}
-
 // rotate map from the model: SYMBOL -> percent of that holding in USDG (0 to 100).
 function parseRotate(raw: unknown): Record<string, number> | null {
   if (!raw || typeof raw !== "object") return null;
   const out: Record<string, number> = {};
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     const n = Number(v);
-    if (Number.isFinite(n)) out[k.toUpperCase()] = Math.min(100, Math.max(0, n));
+    if (Number.isFinite(n))
+      out[k.toUpperCase()] = Math.min(100, Math.max(0, n));
   }
   return Object.keys(out).length > 0 ? out : null;
 }
@@ -407,65 +402,8 @@ async function execute(
   rotate: Record<string, number> | null,
 ) {
   const actions: ActionRecord[] = [];
-  const deltaUsd = (s: keyof Allocation) =>
-    ((target[s] - current[s]) / 100) * totalUsd;
 
-  // Lending (real, demo-sized)
-  const dl = deltaUsd("lending");
-  if (dl > 0) {
-    const amt = Math.min(dl, DEMO_LEND_MAX_USD);
-    if (amt >= MIN_LEND_USD) {
-      await run(actions, "lend_supply", { usd: amt.toFixed(2) }, false, () =>
-        lendSupply(amt.toFixed(2)),
-      );
-    }
-  } else if (dl < 0) {
-    const amt = Math.min(-dl, DEMO_LEND_MAX_USD);
-    if (amt >= MIN_LEND_USD) {
-      await run(actions, "lend_withdraw", { usd: amt.toFixed(2) }, false, () =>
-        lendWithdraw(amt.toFixed(2)),
-      );
-    }
-  }
-
-  // Carry (real, fixed demo size, only on open/close transitions)
-  if (current.carry <= 0 && target.carry > 0) {
-    await run(
-      actions,
-      "open_carry",
-      { sizeEth: CARRY_DEMO_SIZE_ETH },
-      false,
-      () => openCarry(CARRY_DEMO_SIZE_ETH),
-    );
-  } else if (current.carry > 0 && target.carry <= 0) {
-    await run(
-      actions,
-      "close_carry",
-      { sizeEth: CARRY_DEMO_SIZE_ETH },
-      false,
-      () => closeCarry(CARRY_DEMO_SIZE_ETH),
-    );
-  }
-
-  // HLP (real, demo-sized, only grows)
-  const dh = deltaUsd("hlp");
-  if (dh > 0) {
-    const amt = Math.min(dh, DEMO_HLP_MAX_USD);
-    await run(actions, "hlp_deposit", { usd: amt }, false, () =>
-      hlpDeposit(amt),
-    );
-  }
-
-  // Directional on Hyperliquid: no order logic built yet, recorded as a paper position
-  if (target.directional !== current.directional) {
-    await run(
-      actions,
-      "directional_paper",
-      { from: current.directional, to: target.directional },
-      true,
-      async () => null,
-    );
-  }
+  actions.push(...(await executeHyperliquid(current, target, totalUsd)));
 
   // Robinhood Chain: accrue the Morpho yield, rotate stock <-> USDG per stock, credit any gain.
   if (rhUsd > 0 || current.robinhood > 0) {
@@ -477,7 +415,9 @@ async function execute(
     if (rotate) {
       actions.push(...(await rotateBySymbol(user, rotate)));
     } else {
-      actions.push(...(await rotateToTarget(user, (target.robinhood / 100) * totalUsd)));
+      actions.push(
+        ...(await rotateToTarget(user, (target.robinhood / 100) * totalUsd)),
+      );
     }
     actions.push(...(await creditSurplusYield(user)));
   }
@@ -497,7 +437,12 @@ async function proposeAllocation(args: Record<string, unknown>) {
   const initial = STRATEGIES.every((s) => current[s] === 0);
 
   const funds = await getFunds(book.totalUsd);
-  const rotate = funds.split && funds.split.rhUsd > 0 ? parseRotate(args.rotate) : null;
+  const rotate =
+    funds.split && funds.split.rhUsd > 0 ? parseRotate(args.rotate) : null;
+  // Hyperliquid strategies may use only the deployable part of the hub deposits.
+  const investablePct = funds.split
+    ? (funds.split.hubSharePct * hubDeployPct()) / 100
+    : undefined;
 
   // With a rotate map, the stocks and robinhood percentages are derived from it.
   if (rotate && funds.usd > 0) {
@@ -515,7 +460,7 @@ async function proposeAllocation(args: Record<string, unknown>) {
     ...(funds.split
       ? {
           rhSharePct: funds.split.rhSharePct,
-          hubSharePct: funds.split.hubSharePct,
+          hubSharePct: investablePct,
         }
       : {}),
   });
@@ -530,11 +475,12 @@ async function proposeAllocation(args: Record<string, unknown>) {
       reasoning,
       actions: [],
     });
-        return {
+    return {
       approved: false,
       reasons: verdict.reasons,
       limits: {
-        hyperliquidSharePct: funds.split ? round1(funds.split.hubSharePct) : null,
+        hyperliquidInvestablePct:
+          investablePct !== undefined ? round1(investablePct) : null,
         robinhoodSharePct: funds.split ? round1(funds.split.rhSharePct) : null,
         caps: CAPS[book.tier],
         maxChangePerCyclePct: MAX_CHANGE_PER_CYCLE_PCT,
@@ -546,14 +492,27 @@ async function proposeAllocation(args: Record<string, unknown>) {
   const rhUsd = funds.split?.rhUsd ?? 0;
   const actions = await execute(current, target, funds.usd, rhUsd, rotate);
 
-  // Store what really happened on Robinhood Chain, not just what was asked for.
-  if (funds.split && funds.usd > 0 && (rhUsd > 0 || current.robinhood > 0)) {
-    try {
-      const h = await getHoldings(user);
-      target.stocks = round1((h.heldUsd / funds.usd) * 100);
-      target.robinhood = round1((h.rotatedUsd / funds.usd) * 100);
-    } catch {
-      // keep the requested numbers
+  // Store what really exists, not what was asked for.
+  if (funds.split && funds.usd > 0) {
+    if (funds.split.hubUsd > 0) {
+      try {
+        const real = await getRealPositions();
+        const pct = (usd: number) => round1((usd / funds.usd) * 100);
+        target.lending = pct(real.lendingUsd);
+        target.hlp = pct(real.hlpUsd);
+        target.carry = pct(real.carryUsd);
+      } catch {
+        // keep the requested numbers if Hyperliquid cannot be read
+      }
+    }
+    if (rhUsd > 0 || current.robinhood > 0) {
+      try {
+        const h = await getHoldings(user);
+        target.stocks = round1((h.heldUsd / funds.usd) * 100);
+        target.robinhood = round1((h.rotatedUsd / funds.usd) * 100);
+      } catch {
+        // keep the requested numbers
+      }
     }
   }
 

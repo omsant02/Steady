@@ -11,6 +11,7 @@ const LEGACY_BOOK = DATA_DIR + "book.json";
 const LEGACY_LOG = DATA_DIR + "decisions.json";
 
 // The "book": the user's current split across strategies, in percent of deployable funds.
+// Hyperliquid percentages are read back from the real positions after every run.
 export type Book = {
   tier: Tier;
   totalUsd: number;
@@ -37,7 +38,12 @@ export type Decision = {
   actions: ActionRecord[];
 };
 
+// savings: plain deposit, no goal, no monthly plan, no exit fee.
+// goals: saving toward a target by a date, with a monthly plan.
+export type Mode = "savings" | "goals";
+
 export type Profile = {
+  mode: Mode;
   goalName: string;
   targetUsd: number;
   goalDate: string | null; // ISO date, e.g. 2027-06-01
@@ -101,13 +107,21 @@ async function writeUser(user: string, data: UserFile) {
 async function loadUser(user: string): Promise<UserFile> {
   const existing = await readJson<UserFile | null>(USERS_DIR + user + ".json", null);
   if (existing) {
-    // Files written before a strategy existed have no key for it.
+    // Files written before a strategy or the mode existed have no key for it.
     for (const s of STRATEGIES) existing.book.allocation[s] ??= 0;
+    existing.profile.mode ??= existing.profile.goalDate ? "goals" : "savings";
     return existing;
   }
 
   const fresh: UserFile = {
-    profile: { goalName: "My goal", targetUsd: 1000, goalDate: null, tier: "balanced", notes: [] },
+    profile: {
+      mode: "savings",
+      goalName: "My goal",
+      targetUsd: 1000,
+      goalDate: null,
+      tier: "balanced",
+      notes: [],
+    },
     book: {
       tier: "balanced",
       totalUsd: 1000,
@@ -177,6 +191,7 @@ export async function saveProfile(patch: Partial<Omit<Profile, "notes">>) {
   const user = currentUser();
   const f = await loadUser(user);
   f.profile = { ...f.profile, ...patch };
+  if (f.profile.mode === "savings") f.profile.goalDate = null; // savings has no goal date
   if (patch.tier) f.book.tier = patch.tier;
   await writeUser(user, f);
   return f.profile;
