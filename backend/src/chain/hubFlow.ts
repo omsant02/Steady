@@ -10,6 +10,7 @@ import {
   hubWalletClient,
 } from "./vault.js";
 import { getCoreUsdc, sendUsdcCoreToEvm } from "../hyperliquid/bridge.js";
+import { hubDeployPct } from "../config.js";
 
 const erc20Abi = parseAbi([
   "function balanceOf(address) view returns (uint256)",
@@ -43,6 +44,11 @@ async function usdcBalance(who: Address): Promise<bigint> {
 // Operator's USDC on HyperEVM (the stop between HyperCore and the hub).
 export const operatorEvmUsdc = () => usdcBalance(account.address);
 
+// Hub money currently deployed to HyperCore, in USD.
+export async function deployedOnCoreUsd(): Promise<number> {
+  return Number(await readHub("deployedToCore")) / 1e6;
+}
+
 async function pollUntil(label: string, check: () => Promise<boolean>, timeoutMs = 90_000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
@@ -52,7 +58,8 @@ async function pollUntil(label: string, check: () => Promise<boolean>, timeoutMs
   throw new Error(`timed out waiting for ${label}`);
 }
 
-// Hub -> HyperCore. The amount is capped to what the hub's own accounting allows, then the
+// Hub -> HyperCore. The amount is capped by the hub's own accounting, by the free hub balance
+// and by the deploy cap (HUB_DEPLOY_PCT of hub principal, so users can always exit). Then the
 // operator waits until the USDC shows up on HyperCore.
 export async function deployToCoreChecked(requested6: bigint) {
   const [principal, deployed, reserve, hubBal] = await Promise.all([
@@ -61,12 +68,22 @@ export async function deployToCoreChecked(requested6: bigint) {
     readHub("yieldReserve"),
     usdcBalance(HUB),
   ]);
+  const pct = hubDeployPct();
+  const cap = (principal * BigInt(Math.round(pct * 100))) / 10_000n;
+  const room = cap > deployed ? cap - deployed : 0n;
   const undeployed = principal > deployed ? principal - deployed : 0n;
   const free = hubBal > reserve ? hubBal - reserve : 0n;
+
   let amount = requested6;
   if (amount > undeployed) amount = undeployed;
   if (amount > free) amount = free;
-  if (amount === 0n) return { deployed: "0", note: "nothing to deploy" };
+  if (amount > room) amount = room;
+  if (amount === 0n) {
+    return {
+      deployed: "0",
+      note: room === 0n ? `deploy cap reached (${pct}% of hub principal)` : "nothing to deploy",
+    };
+  }
 
   const coreBefore = await getCoreUsdc();
   const tx = await deployToCore(amount);
