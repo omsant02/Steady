@@ -12,6 +12,7 @@ import {
 } from "../hyperliquid/hl.js";
 import { getRealPositions } from "../hyperliquid/positions.js";
 import { hubDeployPct } from "../config.js";
+import { hubInvestRoomUsd, minCarryOpenUsd } from "./capacity.js";
 import { executeHyperliquid } from "./hlExecute.js";
 import {
   CAPS,
@@ -130,7 +131,7 @@ export const toolDeclarations = [
     type: "function",
     name: "get_market_snapshot",
     description:
-      "Current perp funding rates (annualized %), prices, and 1-year range signals for the given coins (the carry coin is always included), the live lending supply APY and HLP APR, whether carry can open now (carry.available, carry.coin), plus live stock quotes (price, day move, position in the 52-week range) for the Robinhood Chain stock tokens.",
+      "Current perp funding rates (annualized %), prices, and 1-year range signals for the given coins (the carry coin is always included), the live lending supply APY and HLP APR, whether carry can open now (carry.available, carry.coin, carry.minOpenUsd), plus live stock quotes (price, day move, position in the 52-week range) for the Robinhood Chain stock tokens.",
     parameters: {
       type: "object",
       properties: {
@@ -147,7 +148,7 @@ export const toolDeclarations = [
     type: "function",
     name: "get_portfolio",
     description:
-      "The user's mode (savings or goals), risk tier, deployable funds, how those funds split between Hyperliquid and Robinhood Chain, how much of the Hyperliquid funds may be deployed, the real Hyperliquid positions (lending, HLP, carry), their stock-token holdings (with how much of each is already in USDG), current allocation (percent per strategy), the caps for their tier, and the goal when the mode is goals.",
+      "The user's mode (savings or goals), risk tier, deployable funds, how those funds split between Hyperliquid and Robinhood Chain, how much of the Hyperliquid funds may be deployed and how much room is left, the real Hyperliquid positions (lending, HLP, carry), their stock-token holdings (with how much of each is already in USDG), current allocation (percent per strategy), the caps for their tier, and the goal when the mode is goals.",
     parameters: {
       type: "object",
       properties: {
@@ -263,6 +264,7 @@ async function getMarketSnapshot(args: Record<string, unknown>) {
       })),
     ),
   );
+  const minOpenUsd = await minCarryOpenUsd(carryHealth).catch(() => null);
   return {
     funding,
     ranges,
@@ -273,6 +275,8 @@ async function getMarketSnapshot(args: Record<string, unknown>) {
       coin: CARRY_COIN,
       available: carryHealth.ok,
       reason: carryHealth.reason,
+      // Smallest USDC amount that can open a carry right now (both legs must reach the minimum order).
+      minOpenUsd,
     },
   };
 }
@@ -291,10 +295,24 @@ async function getPortfolio(args: Record<string, unknown>) {
 
   const funds = await getFunds(book.totalUsd);
   const deployPct = hubDeployPct();
+  const investablePct = funds.split
+    ? (funds.split.hubSharePct * deployPct) / 100
+    : 0;
   const positions =
     funds.split && funds.split.hubUsd > 0
       ? await getRealPositions().catch(() => null)
       : null;
+
+  // How much more the Hyperliquid strategies may take, in dollars and in percent of the portfolio.
+  let roomUsd: number | null = null;
+  if (funds.split && positions && funds.usd > 0) {
+    roomUsd = round2(
+      await hubInvestRoomUsd(funds.usd, investablePct, positions.investedUsd).catch(
+        () => 0,
+      ),
+    );
+  }
+
   const rh = await getHoldings(user).catch(() => null);
   const recent = (await readDecisions(3)).map((d) => ({
     time: d.time,
@@ -322,10 +340,14 @@ async function getPortfolio(args: Record<string, unknown>) {
           hyperliquidSharePct: round1(funds.split.hubSharePct),
           // Share of the whole portfolio that Hyperliquid strategies may use. The rest of the
           // Hyperliquid deposits stays in the hub as an exit reserve.
-          hyperliquidInvestablePct: round1(
-            (funds.split.hubSharePct * deployPct) / 100,
-          ),
+          hyperliquidInvestablePct: round1(investablePct),
           deployCapPct: deployPct,
+          // What is still free to invest on Hyperliquid, on top of the real positions.
+          hyperliquidAvailableToInvestUsd: roomUsd,
+          hyperliquidRoomPct:
+            roomUsd !== null && funds.usd > 0
+              ? round1((roomUsd / funds.usd) * 100)
+              : null,
           robinhoodSharePct: round1(funds.split.rhSharePct),
         }
       : null,

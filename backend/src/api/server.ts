@@ -14,6 +14,8 @@ import { syncBookFromReal } from "../agent/bookSync.js";
 import { getHubPosition } from "../chain/vault.js";
 import { getHubLiquidity } from "../chain/hubState.js";
 import { prepareExit } from "../chain/exit.js";
+import { runDueSips } from "../chain/sip.js";
+import { getYieldStatus, settleYield } from "../chain/yield.js";
 import { getRealPositions } from "../hyperliquid/positions.js";
 import { getPerformance } from "../hyperliquid/performance.js";
 import { getStockYield } from "../agent/morpho.js";
@@ -42,6 +44,7 @@ const running = new Set<string>();
 const lastRun = new Map<string, LastRun>();
 const exitHold = new Map<string, number>();
 const exitHeld = (user: string) => (exitHold.get(user) ?? 0) > Date.now();
+const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 async function cycle(user: string) {
   if (running.has(user)) return { skipped: true };
@@ -52,19 +55,36 @@ async function cycle(user: string) {
       try {
         await syncBookFromReal(user as `0x${string}`);
       } catch (e) {
-        console.log("book sync failed:", e instanceof Error ? e.message : e);
+        console.log("book sync failed:", errMsg(e));
       }
       return runAgentCycle();
     });
     lastRun.set(user, { time: new Date().toISOString(), summary });
     return { summary };
   } catch (e) {
-    const error = e instanceof Error ? e.message : String(e);
+    const error = errMsg(e);
     lastRun.set(user, { time: new Date().toISOString(), error });
     return { error };
   } finally {
     running.delete(user);
   }
+}
+
+// One keeper tick for a user: run a due SIP, review the portfolio, pay out measured yield.
+async function keeperTick(user: string) {
+  const out: Record<string, unknown> = {};
+  try {
+    out.sip = await runDueSips([user as `0x${string}`]);
+  } catch (e) {
+    out.sip = { error: errMsg(e) };
+  }
+  out.cycle = await cycle(user);
+  try {
+    out.settlement = await settleYield(user as `0x${string}`);
+  } catch (e) {
+    out.settlement = { error: errMsg(e) };
+  }
+  return out;
 }
 
 // bigint-safe JSON
@@ -106,7 +126,7 @@ async function getState(user: string) {
   try {
     hub = await getHubPosition(user as `0x${string}`);
   } catch (e) {
-    hub = { error: e instanceof Error ? e.message : String(e) };
+    hub = { error: errMsg(e) };
   }
   return {
     user,
@@ -170,6 +190,9 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === "GET" && path === "/api/positions")
       return send(res, 200, await getPositions());
+
+    if (req.method === "GET" && path === "/api/yield")
+      return send(res, 200, await getYieldStatus());
 
     if (req.method === "GET" && path === "/api/performance") {
       return send(res, 200, await performance());
@@ -298,22 +321,25 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && path === "/api/run")
       return send(res, 200, await cycle(user));
 
+    if (req.method === "POST" && path === "/api/tick")
+      return send(res, 200, await keeperTick(user));
+
     send(res, 404, { error: "not found" });
   } catch (e) {
-    send(res, 500, { error: e instanceof Error ? e.message : String(e) });
+    send(res, 500, { error: errMsg(e) });
   }
 });
 
 server.listen(PORT, () => console.log(`API on http://localhost:${PORT}`));
 
-// Keeper: periodic review for each keeper user, one after the other.
+// Keeper: SIP, review and yield payout for each keeper user, one after the other.
 // Set KEEPER_INTERVAL_MIN=0 to disable.
 if (KEEPER_MIN > 0) {
   setInterval(async () => {
     for (const user of KEEPER_USERS) {
       if (!isAddress(user)) continue;
-      console.log(`Keeper: running scheduled cycle for ${user}`);
-      await cycle(user);
+      console.log(`Keeper: tick for ${user}`);
+      await keeperTick(user);
     }
   }, KEEPER_MIN * 60_000);
 }
