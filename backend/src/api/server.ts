@@ -1,7 +1,7 @@
 import "dotenv/config";
 import http from "node:http";
 import { runAgentCycle } from "../agent/agent.js";
-import { runChat } from "../agent/chat.js";
+import { runChat, STOCK_SYMBOLS } from "../agent/chat.js";
 import {
   getBook,
   getProfile,
@@ -10,29 +10,52 @@ import {
   saveProfile,
   withUser,
 } from "../agent/state.js";
+import { syncBookFromReal } from "../agent/bookSync.js";
 import { getHubPosition } from "../chain/vault.js";
+import { getHubLiquidity } from "../chain/hubState.js";
+import { prepareExit } from "../chain/exit.js";
+import { getRealPositions } from "../hyperliquid/positions.js";
 import { getPerformance } from "../hyperliquid/performance.js";
 import { getStockYield } from "../agent/morpho.js";
 import { getRhStatus } from "../chain/rhStatus.js";
-import { STOCK_SYMBOLS } from "../agent/chat.js";
 import { setShockPct } from "../chain/priceShock.js";
 import { creditSurplusYield, rotateBySymbol } from "../chain/rotation.js";
 
 const PORT = Number(process.env.PORT ?? process.env.API_PORT ?? 8787);
 const KEEPER_MIN = Number(process.env.KEEPER_INTERVAL_MIN ?? 60);
 const DEMO_USER = (process.env.WALLET_A ?? "").toLowerCase();
+// Addresses the keeper reviews on every tick (comma separated). Defaults to the demo user.
+const KEEPER_USERS = (process.env.KEEPER_USERS ?? DEMO_USER)
+  .split(",")
+  .map((s) => s.trim().toLowerCase())
+  .filter(Boolean);
 const TIERS = ["conservative", "balanced", "aggressive"];
-const UNWIND_SHOCK_PCT = -3; // demo price control: makes the buy-back return at least what was sold
+const MODES = ["savings", "goals"];
+// Demo price control for the stock buy-back. Set UNWIND_SHOCK_PCT to change it.
+const UNWIND_SHOCK_PCT = Number(process.env.UNWIND_SHOCK_PCT ?? -3);
+// After money is recalled for a withdrawal, the keeper leaves that user alone for a while
+// so it cannot deploy the money again before the user signs.
+const EXIT_HOLD_MS = 10 * 60_000;
 
 type LastRun = { time: string; summary?: string; error?: string };
 const running = new Set<string>();
 const lastRun = new Map<string, LastRun>();
+const exitHold = new Map<string, number>();
+const exitHeld = (user: string) => (exitHold.get(user) ?? 0) > Date.now();
 
 async function cycle(user: string) {
   if (running.has(user)) return { skipped: true };
+  if (exitHeld(user)) return { skipped: true, reason: "withdrawal in progress" };
   running.add(user);
   try {
-    const summary = await withUser(user, () => runAgentCycle());
+    const summary = await withUser(user, async () => {
+      try {
+        await syncBookFromReal(user as `0x${string}`);
+      } catch (e) {
+        console.log("book sync failed:", e instanceof Error ? e.message : e);
+      }
+      return runAgentCycle();
+    });
     lastRun.set(user, { time: new Date().toISOString(), summary });
     return { summary };
   } catch (e) {
@@ -92,8 +115,31 @@ async function getState(user: string) {
     hub,
     decisions,
     running: running.has(user),
+    exitHoldUntil: exitHeld(user) ? new Date(exitHold.get(user)!).toISOString() : null,
     lastRun: lastRun.get(user) ?? null,
     keeperIntervalMin: KEEPER_MIN,
+  };
+}
+
+// What is really invested, and how much of the hub can be withdrawn right now.
+async function getPositions() {
+  const [real, liq] = await Promise.all([getRealPositions(), getHubLiquidity()]);
+  return {
+    positions: {
+      lendingUsd: real.lendingUsd,
+      hlpUsd: real.hlpUsd,
+      hlpLockedUntil:
+        real.hlpLockedUntilMs > Date.now()
+          ? new Date(real.hlpLockedUntilMs).toISOString()
+          : null,
+      carryUsd: real.carryUsd,
+      investedUsd: real.investedUsd,
+    },
+    hub: {
+      principalUsd: Number(liq.principal) / 1e6,
+      deployedUsd: Number(liq.deployed) / 1e6,
+      withdrawableNowUsd: Number(liq.withdrawable) / 1e6,
+    },
   };
 }
 
@@ -122,6 +168,9 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && path === "/api/state")
       return send(res, 200, await getState(user));
 
+    if (req.method === "GET" && path === "/api/positions")
+      return send(res, 200, await getPositions());
+
     if (req.method === "GET" && path === "/api/performance") {
       return send(res, 200, await performance());
     }
@@ -145,6 +194,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && path === "/api/profile") {
       const body = await readBody(req);
       const patch: Record<string, unknown> = {};
+      if (MODES.includes(body.mode)) patch.mode = body.mode;
       if (typeof body.goalName === "string")
         patch.goalName = body.goalName.trim().slice(0, 60);
       if (typeof body.targetUsd === "number" && body.targetUsd > 0)
@@ -191,6 +241,35 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, await withUser(user, chat));
     }
 
+    // Frees money for a withdrawal. The user then signs the withdrawal in their wallet.
+    if (req.method === "POST" && path === "/api/prepare-exit") {
+      const body = await readBody(req);
+      const amountUsd =
+        typeof body.amountUsd === "number" && body.amountUsd > 0
+          ? body.amountUsd
+          : undefined;
+      if (running.has(user))
+        return send(res, 409, {
+          error: "Steady is busy with a review, try again in a moment",
+        });
+      running.add(user);
+      try {
+        const result = await withUser(user, async () => {
+          const plan = await prepareExit(user as `0x${string}`, amountUsd);
+          try {
+            await syncBookFromReal(user as `0x${string}`);
+          } catch {
+            // the next cycle syncs again
+          }
+          return plan;
+        });
+        exitHold.set(user, Date.now() + EXIT_HOLD_MS);
+        return send(res, 200, result);
+      } finally {
+        running.delete(user);
+      }
+    }
+
     if (req.method === "POST" && path === "/api/unwind") {
       const body = await readBody(req);
       const symbol = String(body.symbol ?? "").toUpperCase();
@@ -198,7 +277,7 @@ const server = http.createServer(async (req, res) => {
         return send(res, 400, { error: "unknown stock token" });
       if (running.has(user))
         return send(res, 409, {
-          error: "Nova is busy with a review, try again in a moment",
+          error: "Steady is busy with a review, try again in a moment",
         });
       running.add(user);
       try {
@@ -227,10 +306,14 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, () => console.log(`API on http://localhost:${PORT}`));
 
-// Keeper: periodic review for the demo user. Set KEEPER_INTERVAL_MIN=0 to disable.
+// Keeper: periodic review for each keeper user, one after the other.
+// Set KEEPER_INTERVAL_MIN=0 to disable.
 if (KEEPER_MIN > 0) {
-  setInterval(() => {
-    console.log("Keeper: running scheduled cycle");
-    void cycle(DEMO_USER);
+  setInterval(async () => {
+    for (const user of KEEPER_USERS) {
+      if (!isAddress(user)) continue;
+      console.log(`Keeper: running scheduled cycle for ${user}`);
+      await cycle(user);
+    }
   }, KEEPER_MIN * 60_000);
 }
