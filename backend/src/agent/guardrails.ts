@@ -101,6 +101,8 @@ export type ProposalOpts = {
 };
 
 // The AI proposes a target allocation; this code approves or rejects it with reasons.
+// Limits block increases past a cap or a share. They never force a sale of something that is
+// already above the limit (for example HLP, which is locked), so holding is always allowed.
 export function checkProposal(
   tier: Tier,
   current: Allocation,
@@ -111,20 +113,23 @@ export function checkProposal(
   const caps = CAPS[tier];
 
   let total = 0;
+  let currentTotal = 0;
   let moved = 0;
   for (const s of STRATEGIES) {
     const t = target[s];
+    const c = current[s] ?? 0;
+    currentTotal += c;
     if (!Number.isFinite(t) || t < 0) {
       reasons.push(`${s}: invalid target ${t}`);
       continue;
     }
     total += t;
-    if (t > caps[s] + EPS)
+    if (t > caps[s] + EPS && t > c + EPS)
       reasons.push(`${s}: ${t}% exceeds the ${tier} cap of ${caps[s]}%`);
-    moved += Math.max(0, t - (current[s] ?? 0));
+    moved += Math.max(0, t - c);
   }
 
-  if (total > 100 + CHAIN_SHARE_TOLERANCE_PCT)
+  if (total > 100 + CHAIN_SHARE_TOLERANCE_PCT && total > currentTotal + EPS)
     reasons.push(`total allocation ${total.toFixed(2)}% exceeds 100%`);
   if (!opts.initial && moved > MAX_CHANGE_PER_CYCLE_PCT + EPS) {
     reasons.push(
@@ -138,14 +143,16 @@ export function checkProposal(
   // Funds can only be used on the chain they were deposited on.
   if (opts.rhSharePct !== undefined) {
     const rh = RH_STRATEGIES.reduce((a, s) => a + (target[s] || 0), 0);
-    if (rh > opts.rhSharePct + CHAIN_SHARE_TOLERANCE_PCT)
+    const rhNow = RH_STRATEGIES.reduce((a, s) => a + (current[s] || 0), 0);
+    if (rh > opts.rhSharePct + CHAIN_SHARE_TOLERANCE_PCT && rh > rhNow + EPS)
       reasons.push(
         `stocks + robinhood: ${rh.toFixed(2)}% exceeds the ${opts.rhSharePct.toFixed(2)}% of funds deposited on Robinhood Chain`,
       );
   }
   if (opts.hubSharePct !== undefined) {
     const hl = HL_STRATEGIES.reduce((a, s) => a + (target[s] || 0), 0);
-    if (hl > opts.hubSharePct + CHAIN_SHARE_TOLERANCE_PCT)
+    const hlNow = HL_STRATEGIES.reduce((a, s) => a + (current[s] || 0), 0);
+    if (hl > opts.hubSharePct + CHAIN_SHARE_TOLERANCE_PCT && hl > hlNow + EPS)
       reasons.push(
         `Hyperliquid strategies: ${hl.toFixed(2)}% exceeds the ${opts.hubSharePct.toFixed(2)}% of funds that may be deployed on Hyperliquid (the rest stays in the hub so you can exit)`,
       );

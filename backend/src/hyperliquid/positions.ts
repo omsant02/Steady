@@ -13,7 +13,7 @@ export type RealPositions = {
   hlpLockedUntilMs: number; // 0 when not locked
   carryUsd: number; // notional of the open carry perp short
   carrySize: number; // size of the open carry perp short
-  strayToken: number; // spot carry token held on HyperCore
+  strayToken: number; // spot carry token held on HyperCore (dust below two lots ignored)
   investedUsd: number; // lending + hlp + carry
 };
 
@@ -35,9 +35,12 @@ export async function getRealPositions(): Promise<RealPositions> {
   const short = (core.perpPositions as any[]).find((p) => p?.coin === CARRY_COIN);
   const carrySize = short ? Math.abs(num(short.szi)) : 0;
   const carryUsd = short ? Math.abs(num(short.positionValue)) : 0;
-  const strayToken = pair
+
+  const heldSpot = pair
     ? num(core.balances.find((b) => b.coin === pair.spotToken)?.total)
     : 0;
+  const lot = pair ? 10 ** -pair.spotSzDecimals : 0;
+  const strayToken = heldSpot >= lot * 2 ? heldSpot : 0;
 
   return {
     lendingUsd,

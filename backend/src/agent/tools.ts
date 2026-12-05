@@ -4,7 +4,12 @@ import {
   getFundingSnapshot,
   getRangeSignal,
 } from "../hyperliquid/market.js";
-import { getHlpEquity, getLendingState } from "../hyperliquid/hl.js";
+import {
+  CARRY_COIN,
+  getCarryHealth,
+  getHlpEquity,
+  getLendingState,
+} from "../hyperliquid/hl.js";
 import { getRealPositions } from "../hyperliquid/positions.js";
 import { hubDeployPct } from "../config.js";
 import { executeHyperliquid } from "./hlExecute.js";
@@ -125,7 +130,7 @@ export const toolDeclarations = [
     type: "function",
     name: "get_market_snapshot",
     description:
-      "Current perp funding rates (annualized %), prices, and 1-year range signals for the given coins, the live lending supply APY and HLP APR, plus live stock quotes (price, day move, position in the 52-week range) for the Robinhood Chain stock tokens.",
+      "Current perp funding rates (annualized %), prices, and 1-year range signals for the given coins (the carry coin is always included), the live lending supply APY and HLP APR, whether carry can open now (carry.available, carry.coin), plus live stock quotes (price, day move, position in the 52-week range) for the Robinhood Chain stock tokens.",
     parameters: {
       type: "object",
       properties: {
@@ -133,7 +138,7 @@ export const toolDeclarations = [
           type: "array",
           items: { type: "string" },
           description:
-            "Coins to look at, e.g. ['ETH','BTC','SOL']. Defaults to ETH, BTC, SOL.",
+            "Coins to look at, e.g. ['ETH','BTC','SOL']. Defaults to ETH, BTC, SOL plus the carry coin.",
         },
       },
     },
@@ -236,14 +241,19 @@ async function getStockMarket() {
 }
 
 async function getMarketSnapshot(args: Record<string, unknown>) {
-  const coins =
+  const requested =
     Array.isArray(args.coins) && args.coins.length
       ? (args.coins as string[])
       : DEFAULT_COINS;
-  const [funding, rates, stocks] = await Promise.all([
+  // The carry coin's funding rate is always part of the snapshot.
+  const coins = requested.includes(CARRY_COIN)
+    ? requested
+    : [...requested, CARRY_COIN];
+  const [funding, rates, stocks, carryHealth] = await Promise.all([
     getFundingSnapshot(coins),
     getLiveRates(),
     getStockMarket(),
+    getCarryHealth(),
   ]);
   const ranges = await Promise.all(
     coins.map((c) =>
@@ -259,6 +269,11 @@ async function getMarketSnapshot(args: Record<string, unknown>) {
     lending: rates.lending,
     hlp: rates.hlp,
     stocks,
+    carry: {
+      coin: CARRY_COIN,
+      available: carryHealth.ok,
+      reason: carryHealth.reason,
+    },
   };
 }
 
