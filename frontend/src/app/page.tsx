@@ -1,23 +1,23 @@
-import { Nav } from "@/components/landing/Nav";
-import { Hero } from "@/components/landing/Hero";
-import { TwoWorlds } from "@/components/landing/TwoWorlds";
-import { Decisions } from "@/components/landing/Decisions";
-import { Limits } from "@/components/landing/Limits";
-import { FinalCta } from "@/components/landing/FinalCta";
-import { Footer } from "@/components/landing/Footer";
+import { HeroSection } from "@/components/landing/HeroSection";
+import { MoneyMap } from "@/components/landing/MoneyMap";
+import { PointsSection } from "@/components/landing/PointsSection";
+import { SiteFooter } from "@/components/landing/SiteFooter";
+import { SiteNav } from "@/components/landing/SiteNav";
+import { WhoSection } from "@/components/landing/WhoSection";
 
 export default function Home() {
   return (
-    <>
-      <Nav />
-      <main>
-        <Hero />
-        <TwoWorlds />
-        <Decisions />
-        <Limits />
-        <FinalCta />
-      </main>
-      <Footer />
-    </>
+    <div className="steady min-h-screen bg-paper text-ink">
+      <div className="mx-auto max-w-[1200px] px-6">
+        <SiteNav />
+        <main>
+          <HeroSection />
+          <MoneyMap />
+          <PointsSection />
+          <WhoSection />
+        </main>
+        <SiteFooter />
+      </div>
+    </div>
   );
 }

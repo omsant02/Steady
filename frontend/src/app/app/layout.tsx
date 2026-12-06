@@ -5,8 +5,10 @@ import { TopBar } from "@/components/app/TopBar";
 export default function AppLayout({ children }: { children: ReactNode }) {
   return (
     <Providers>
-      <TopBar />
-      <main className="mx-auto max-w-[1200px] px-6 py-10">{children}</main>
+      <div className="steady min-h-screen bg-paper text-ink">
+        <TopBar />
+        <main className="mx-auto max-w-[1280px] px-6 pb-14 pt-2">{children}</main>
+      </div>
     </Providers>
   );
 }

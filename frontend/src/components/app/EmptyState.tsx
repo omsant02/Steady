@@ -10,11 +10,9 @@ export function EmptyState({
   children?: ReactNode;
 }) {
   return (
-    <section className="mx-auto max-w-xl rounded-2xl border border-line bg-field p-10 text-center">
-      <h1 className="font-display text-3xl font-semibold tracking-tight">
-        {title}
-      </h1>
-      <p className="mt-3 text-muted">{body}</p>
+    <section className="mx-auto max-w-xl rounded-[20px] border border-rule bg-white p-10 text-center">
+      <h1 className="text-3xl font-medium tracking-[-0.03em]">{title}</h1>
+      <p className="mt-3 text-ink-soft">{body}</p>
       {children && <div className="mt-8 flex justify-center">{children}</div>}
     </section>
   );
