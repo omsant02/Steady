@@ -146,6 +146,8 @@ export function useChat() {
     a: Extract<ChatAction, { type: "update_plan" }>,
   ) => {
     if (!address) return;
+    // Read the saved plan before it is overwritten, so unchanged values can be skipped.
+    const profile = state?.profile;
     await saveProfile(address, profilePatch(a));
     refresh();
     if (principalUsd() <= 0) {
@@ -153,11 +155,11 @@ export function useChat() {
       return;
     }
 
-    const profile = state?.profile;
     const mode = a.mode ?? profile?.mode ?? "savings";
     const tier = a.tier ?? profile?.tier ?? "balanced";
 
-    if (a.tier) {
+    // Only send the risk level transaction when the level really changes.
+    if (a.tier && a.tier !== profile?.tier) {
       const ok = await actions.setTier(a.tier);
       if (!ok) say("The risk level change didn't go through.");
     }
@@ -217,7 +219,12 @@ export function useChat() {
             `I can free **${money(exit.availableNowUsd)}** now. The other ${money(exit.shortfallUsd)} is locked${exit.hlpLockedUntil ? ` until ${new Date(exit.hlpLockedUntil).toLocaleString()}` : ""}.`,
           );
         }
-        ok = await actions.withdrawUsdc(exit.availableNowUsd);
+        // Take out what was asked for, never more than what is free right now.
+        const wanted =
+          a.amountUsd && a.amountUsd > 0
+            ? Math.min(a.amountUsd, exit.availableNowUsd)
+            : exit.availableNowUsd;
+        ok = await actions.withdrawUsdc(wanted);
         if (ok && fromUsdc(state?.hub.yieldOwed ?? "0") > 0) {
           say(
             "Withdrawal confirmed. Now claiming the yield that was credited to you.",
@@ -238,11 +245,16 @@ export function useChat() {
           say(`You don't have any ${a.symbol} deposited right now.`);
           return;
         }
+        // Take out the number of tokens asked for (everything if no amount), never more than the vault holds.
+        const units =
+          a.amount && a.amount > 0
+            ? Math.min(a.amount, token.units)
+            : token.units;
         if (token.rotatedUsd > 0) {
           say(`Bringing ${a.symbol} back from USDG first...`);
           await unwindStock(address, a.symbol);
         }
-        ok = await actions.withdrawStock(a.symbol, token.units);
+        ok = await actions.withdrawStock(a.symbol, units);
       }
     } catch (e) {
       say(`I couldn't finish the withdrawal: ${errText(e)}`);

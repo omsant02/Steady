@@ -31,7 +31,7 @@ export type ChatAction =
       monthlyUsd?: number;
     }
   | { type: "withdraw"; amountUsd?: number } // amount omitted = everything that can leave now
-  | { type: "withdraw_stock"; symbol: string };
+  | { type: "withdraw_stock"; symbol: string; amount?: number }; // amount omitted = all of that token
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -115,10 +115,17 @@ export const clientTools = [
     type: "function",
     name: "propose_stock_withdraw",
     description:
-      "Send a request to the user's wallet to withdraw all of one stock token from the Robinhood Chain vault. Call only after the user explicitly confirmed.",
+      "Send a request to the user's wallet to withdraw a stock token from the Robinhood Chain vault. Set amount to the number of tokens the user asked for; omit it only when the user wants all of that token. Call only after the user explicitly confirmed.",
     parameters: {
       type: "object",
-      properties: { symbol: { type: "string", enum: STOCK_SYMBOLS } },
+      properties: {
+        symbol: { type: "string", enum: STOCK_SYMBOLS },
+        amount: {
+          type: "number",
+          description:
+            "Number of stock tokens to withdraw. Omit to withdraw all of that token.",
+        },
+      },
       required: ["symbol"],
     },
   },
@@ -184,7 +191,12 @@ export function handleClientTool(
   if (name === "propose_stock_withdraw") {
     const symbol = String(args.symbol ?? "").toUpperCase();
     if (!STOCK_SYMBOLS.includes(symbol)) return { error: "unknown stock token" };
-    actions.push({ type: "withdraw_stock", symbol });
+    const amount = Number(args.amount);
+    actions.push(
+      amount > 0
+        ? { type: "withdraw_stock", symbol, amount }
+        : { type: "withdraw_stock", symbol },
+    );
     return {};
   }
 

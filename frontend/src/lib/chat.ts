@@ -26,7 +26,7 @@ export type ChatAction =
       monthlyUsd?: number;
     }
   | { type: "withdraw"; amountUsd?: number }
-  | { type: "withdraw_stock"; symbol: StockSymbol };
+  | { type: "withdraw_stock"; symbol: StockSymbol; amount?: number }; // amount omitted = all
 
 export async function sendChat(
   user: string,
