@@ -51,6 +51,9 @@ import {
 const FALLBACK_LENDING_APY_PCT = 1.9;
 const FALLBACK_HLP_APR_PCT = 4;
 
+// Carry is only worth opening when its funding beats USDC lending by at least this many points.
+const CARRY_MIN_EDGE_PCT = 2;
+
 const HL_API =
   process.env.HL_TESTNET === "false"
     ? "https://api.hyperliquid.xyz"
@@ -114,6 +117,14 @@ async function getLiveRates() {
   };
 }
 
+// The carry coin's perp funding, annualized in percent. Hyperliquid reports an hourly rate.
+async function getCarryFundingPct(): Promise<number | null> {
+  const res = await hlInfo({ type: "metaAndAssetCtxs" });
+  const i = res?.[0]?.universe?.findIndex((u: any) => u.name === CARRY_COIN);
+  const hourly = Number(res?.[1]?.[i]?.funding);
+  return i >= 0 && Number.isFinite(hourly) ? hourly * 24 * 365 * 100 : null;
+}
+
 export const toolDeclarations = [
   {
     type: "function",
@@ -148,7 +159,7 @@ export const toolDeclarations = [
     type: "function",
     name: "get_portfolio",
     description:
-      "The user's mode (savings or goals), risk tier, deployable funds, how those funds split between Hyperliquid and Robinhood Chain, how much of the Hyperliquid funds may be deployed and how much room is left, the carry plan (whether carry can open now and at what size, worked out in code), the real Hyperliquid positions (lending, HLP, carry), their stock-token holdings (with how much of each is already in USDG), current allocation (percent per strategy), the caps for their tier, and the goal when the mode is goals.",
+      "The user's mode (savings or goals), risk tier, deployable funds, how those funds split between Hyperliquid and Robinhood Chain, how much of the Hyperliquid funds may be deployed and how much room is left, the carry plan (whether carry is recommended now and at what size, worked out in code), the real Hyperliquid positions (lending, HLP, carry), their stock-token holdings (with how much of each is already in USDG), current allocation (percent per strategy), the caps for their tier, and the goal when the mode is goals.",
     parameters: {
       type: "object",
       properties: {
@@ -231,6 +242,52 @@ async function getFunds(fallbackUsd: number) {
   return { usd: fallbackUsd, source: "book" as const, split: null };
 }
 
+type Funds = Awaited<ReturnType<typeof getFunds>>;
+
+// How much more the Hyperliquid strategies may take, in dollars, plus the real positions.
+async function hyperliquidRoom(funds: Funds) {
+  const investablePct = funds.split
+    ? (funds.split.hubSharePct * hubDeployPct()) / 100
+    : 0;
+  const positions =
+    funds.split && funds.split.hubUsd > 0
+      ? await getRealPositions().catch(() => null)
+      : null;
+  let roomUsd: number | null = null;
+  if (funds.split && positions && funds.usd > 0) {
+    roomUsd = round2(
+      await hubInvestRoomUsd(funds.usd, investablePct, positions.investedUsd).catch(
+        () => 0,
+      ),
+    );
+  }
+  return { investablePct, positions, roomUsd };
+}
+
+// The carry plan plus the funding-versus-lending comparison, so the code (not the model)
+// says whether carry is worth opening.
+async function getCarryAdvice(
+  totalUsd: number,
+  roomUsd: number | null,
+  carryUsd: number,
+) {
+  const [plan, fundingPct, rates] = await Promise.all([
+    getCarryPlan(roomUsd, totalUsd, carryUsd),
+    getCarryFundingPct().catch(() => null),
+    getLiveRates(),
+  ]);
+  const lendingPct = rates.lending.supplyApyPct;
+  const edgePct = fundingPct === null ? null : round2(fundingPct - lendingPct);
+  return {
+    ...plan,
+    fundingAnnualPct: fundingPct === null ? null : round2(fundingPct),
+    lendingApyPct: lendingPct,
+    edgePct,
+    recommended:
+      plan.fitsNow && edgePct !== null && edgePct >= CARRY_MIN_EDGE_PCT,
+  };
+}
+
 async function getStockMarket() {
   try {
     const metas = await getAllTokenMeta();
@@ -295,33 +352,17 @@ async function getPortfolio(args: Record<string, unknown>) {
 
   const funds = await getFunds(book.totalUsd);
   const deployPct = hubDeployPct();
-  const investablePct = funds.split
-    ? (funds.split.hubSharePct * deployPct) / 100
-    : 0;
-  const positions =
-    funds.split && funds.split.hubUsd > 0
-      ? await getRealPositions().catch(() => null)
-      : null;
+  const { investablePct, positions, roomUsd } = await hyperliquidRoom(funds);
 
-  // How much more the Hyperliquid strategies may take, in dollars and in percent of the portfolio.
-  let roomUsd: number | null = null;
-  if (funds.split && positions && funds.usd > 0) {
-    roomUsd = round2(
-      await hubInvestRoomUsd(funds.usd, investablePct, positions.investedUsd).catch(
-        () => 0,
-      ),
-    );
-  }
-
-  // Whether carry can open now and at what size, worked out in code so the model does no sums.
-  const carry = await getCarryPlan(roomUsd, funds.usd, positions?.carryUsd ?? 0);
+  // Whether carry is recommended now and at what size, worked out in code so the model does no sums.
+  const carry = await getCarryAdvice(funds.usd, roomUsd, positions?.carryUsd ?? 0);
 
   const rh = await getHoldings(user).catch(() => null);
+  // Only the allocations of earlier decisions, not their wording, so old excuses are not copied.
   const recent = (await readDecisions(3)).map((d) => ({
     time: d.time,
     approved: d.approved,
     allocationPct: d.to,
-    reasoning: d.reasoning,
   }));
   const daysLeft = profile.goalDate
     ? Math.max(
@@ -493,6 +534,36 @@ async function proposeAllocation(args: Record<string, unknown>) {
       target.stocks = d.stocks;
     } catch {
       // keep the numbers the model gave
+    }
+  }
+
+  // Carry rule: when carry fits and clearly beats lending, holding it at 0 is not accepted.
+  if (funds.split && current.carry <= 0 && target.carry <= 0) {
+    const room = await hyperliquidRoom(funds);
+    const advice = await getCarryAdvice(
+      funds.usd,
+      room.roomUsd,
+      room.positions?.carryUsd ?? 0,
+    );
+    if (advice.recommended && advice.sizePct !== null) {
+      const reasons = [
+        `carry rule: carry fits (minimum $${advice.minOpenUsd}, free room $${room.roomUsd}) and ${CARRY_COIN} funding of ${advice.fundingAnnualPct}% beats lending at ${advice.lendingApyPct}%. Set carry to ${advice.sizePct} and propose again.`,
+      ];
+      await appendDecision({
+        time: new Date().toISOString(),
+        tier: book.tier,
+        from: current,
+        to: target,
+        approved: false,
+        reasons,
+        reasoning,
+        actions: [],
+      });
+      return {
+        approved: false,
+        reasons,
+        note: "Change only the carry percentage to the size given, keep the rest, then propose again.",
+      };
     }
   }
 
