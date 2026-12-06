@@ -1,34 +1,26 @@
 # Steady
 
-**An AI agent that moves your money between yield and safety. You approve, and on-chain guards enforce the limits.**
+**Goal-based savings run by an AI agent. It spreads your money across crypto yield and tokenized stocks and rebalances it, within limits enforced on-chain.**
 
-Steady is a savings app for people who hold crypto and tokenized stocks. You chat with an AI agent, tap approve, and the agent moves your funds across Hyperliquid (yield) and Robinhood Chain (tokenized stocks). Every move passes code-enforced limits, and on Robinhood Chain every swap is checked by a **Uniswap v4 hook** before it settles.
+- Live app: https://frontend-liart-one-24.vercel.app/
+- Backend API: https://steady-production-469ecb4f.up.railway.app
+- Built for ETHGlobal Agentic Markets. Testnet prototype, no mainnet funds.
 
-> Testnet prototype. No mainnet funds. Yield is variable and not promised.
-
-- Live app: [VERCEL_URL]
-- Demo video (under 4 min): [VIDEO_URL]
-- Built for ETHGlobal Agentic Markets
-
----
-
-## The problem
-
-A person holding a tokenized stock like TSLA has two bad choices. Leave it and ride the swings, or sell it by hand and let the cash sit idle. An AI agent can manage that for them, but nobody should hand an AI an open wallet. Steady lets the agent propose and act, while the contracts decide what is allowed.
+<img width="1309" height="1165" alt="Steady dashboard" src="https://github.com/user-attachments/assets/8bef460d-9f57-4ec9-8f33-120c6e371463" />
 
 ## What it does
 
-| You | The agent | The contracts |
-|---|---|---|
-| Chat, tap approve | Reads positions and price range, proposes a move | Enforce limits on every move. A bad proposal reverts. |
+Most people know they should save and invest, but not where to put their money or when to move it. Steady is a savings account managed by an AI agent. You set a goal (a house, a car, an iPhone), or just park money with no goal and no exit fee, and add to it monthly. You talk to the agent in plain language.
 
-1. **Savings (no goal, no exit fee).** Park money and earn. Withdraw any time.
-2. **Hyperliquid side (HyperEVM testnet):** delta-neutral funding carry (spot long, perp short), USDC lending, and the HLP market-making vault.
-3. **Robinhood Chain side:** tokenized stocks. When the agent decides to de-risk, it **swaps the stock into USDG through a Uniswap v4 pool guarded by our hook**, then parks the USDG in a Morpho USDG market to earn lending yield. When the price dips, it buys the stock back.
-
-The app's **"Where your money is"** map shows, live, how much sits in each place: stock tokens, the Uniswap swap node, Morpho, and each Hyperliquid strategy.
+- **Start with whatever you hold.** You don't need both crypto and stocks, or to pick any tokens. The agent converts what you have into the right mix.
+- **Two markets that don't always move together.** Crypto yield on Hyperliquid (HyperEVM testnet): delta-neutral funding carry, USDC lending and the HLP vault. Tokenized stocks like Tesla on Robinhood Chain.
+- **If one market falls, yield keeps coming from the other.** If both fall, the agent converts everything to stablecoins and lends them, so the money keeps earning.
+- **A stock token on its own earns nothing.** When a stock looks stretched, the agent swaps it into USDG through a Uniswap v4 pool protected by our hook, lends the USDG on Morpho, and buys the stock back on a dip.
+- **The AI never has a blank check.** Every move is checked against limits enforced by smart contracts, and every decision is logged with its reasoning and transaction hash.
 
 ## Architecture
+
+<img width="1150" height="718" alt="Steady architecture" src="https://github.com/user-attachments/assets/a7c0c49f-adb7-472e-873f-265eb6394f6b" />
 
 ```mermaid
 flowchart LR
@@ -54,6 +46,10 @@ flowchart LR
   OP --> SV
 ```
 
+- **HubVault (HyperEVM)** is the main accounting contract: user deposits and positions across the Hyperliquid strategies.
+- **StockVault (Robinhood Chain)** runs its own strategy for tokenized stocks: hold, rotate into USDG, lend, buy back.
+- **Backend (Node, TypeScript)** runs the LLM agent. The agent only returns proposals. Deterministic guardrails check them and an operator wallet executes.
+
 **One rotation, step by step**
 
 ```mermaid
@@ -76,74 +72,77 @@ sequenceDiagram
   B->>B: log decision and tx hashes
 ```
 
-## Uniswap v4: how it is used
+## Uniswap v4
 
-Uniswap v4 is the swap venue on Robinhood Chain, and a custom hook makes it safe for an AI to trade there.
+A stock token needs a market to be turned into dollars. Steady uses a Uniswap v4 pool on Robinhood Chain, with a custom hook that makes it safe for an AI to trade there.
 
-- **Pool:** USDG/TSLA, 0.3% fee. We **deployed and seeded it with real liquidity** (about 163 USDG + 0.65 TSLA in a ±6% range) in `contracts/script/DeployRobinhood.s.sol`.
-- **Hook: `OracleGuardHook`**, deployed at a mined address with the `beforeSwap` and `afterSwap` flags. On every guarded swap it enforces:
-  - the pool price may not deviate more than **3%** from the oracle price,
-  - a single buy is capped at **50 USDG**,
-  - sells carry **1% max slippage** (`minOut`).
-- **Vault rule:** a buy-back must return at least as many tokens as were sold. The backend also only buys back when the pool gives at least 0.5% more tokens than were sold.
-- **Result:** the agent can propose a trade, but it cannot push through one that breaks these limits. The hook reverts it on-chain.
+- **Pool:** USDG/TSLA, 0.3% fee. We deployed it and seeded it with liquidity (about 163 USDG + 0.65 TSLA, ±6% range) in `contracts/script/DeployRobinhood.s.sol`.
+- **Hook `OracleGuardHook`** (`beforeSwap` + `afterSwap`, deployed at a mined address). On every guarded swap: pool price within **3%** of the oracle, a buy capped at **50 USDG**, sells with **1%** max slippage.
+- **Vault rule:** a buy-back must return at least as many tokens as were sold.
 
-**Verify it yourself**
+The agent can propose any trade, but the hook reverts one that breaks the limits.
 
-- Hook on the explorer: https://explorer.testnet.chain.robinhood.com/address/0x34CC1dA5bdA31D5f981Cbf911873768153cD00c0
-- Swaps that went through the hook:
+![Uniswap node and swap activity](docs/images/uniswap-activity.png)
 
-| Action | Tx |
-|---|---|
-| Sold TSLA for USDG (via hook) | [TX_HASH_1] |
-| Sold TSLA for USDG (via hook) | [TX_HASH_2] |
-| Oracle anchor | [TX_HASH_3] |
-| Parked USDG on Morpho | [TX_HASH_4] |
+**Where the code is**
 
-Link format: `https://explorer.testnet.chain.robinhood.com/tx/<hash>`. The same hashes appear with links under the Uniswap node in the app.
+- Hook: [`contracts/src/OracleGuardHook.sol`](contracts/src/OracleGuardHook.sol)
+- Swap path: [`contracts/src/SwapHelper.sol`](contracts/src/SwapHelper.sol)
+- Pool creation and liquidity seed: [`contracts/script/DeployRobinhood.s.sol`](contracts/script/DeployRobinhood.s.sol)
+- Backend pool reads: [`backend/src`](backend/src)
+- Developer feedback: [`FEEDBACK.md`](FEEDBACK.md)
 
-## The agent and its guardrails
+### Verify it on-chain
 
-- The agent is an LLM, but it never holds keys or sends transactions. It returns a **proposal**. The backend checks it against deterministic rules, then the operator wallet executes it.
-- For stock tokens, the rules key off the stock's **52-week range position**: de-risk near the top of the range, hold in the middle, buy back on a dip when the pool returns more tokens than were sold.
-- Every decision, with its reasoning and tx hashes, is logged and shown in the app under **Agent decisions**.
+Robinhood Chain testnet explorer:
 
-## Business model
+- [OracleGuardHook](https://explorer.testnet.chain.robinhood.com/address/0x34CC1dA5bdA31D5f981Cbf911873768153cD00c0): open its transactions to see the guarded swaps.
+- [StockVault](https://explorer.testnet.chain.robinhood.com/address/0x34E38c7Fb5900D63Ac45b1C662f17F1813944425): open its transactions to see the sells, USDG parking and buy-backs.
 
-Steady earns from **Hyperliquid builder codes**. Orders placed through Steady carry our builder code, which pays a small fee share on each fill. There is no custody fee, no performance fee and no fee in the contracts.
-
-Proof of builder-code revenue: [BUILDER_CODE_REVENUE_SCREENSHOT]
-
-The yield strategy itself is backed by an earlier funding-carry backtest (~11%): [BACKTEST_REPO_URL]
+![Swap on the Robinhood explorer](docs/images/explorer-swap.png)
 
 ## Proof the agent moves real funds
 
-- Hyperliquid testnet: earn / lending vault positions: [SCREENSHOT]
-- Hyperliquid testnet: HLP vault deposit: [SCREENSHOT]
-- Robinhood Chain: Uniswap hook swap transactions: see the table above
-- Agent decision log with reasoning: [SCREENSHOT]
+| Hyperliquid testnet: earn / lending | Hyperliquid testnet: HLP vault |
+|---|---|
+| <img width="1963" height="1018" alt="Hyperliquid earn vault" src="https://github.com/user-attachments/assets/c353994e-ab50-4c02-b138-0b8f2b481943" /> | <img width="1948" height="961" alt="Hyperliquid HLP vault" src="https://github.com/user-attachments/assets/f52fd708-a697-4f3d-a648-5749a6ce6d52" /> |
+
+## Business model
+
+Steady earns from **Hyperliquid builder codes**: orders placed through Steady carry our builder code, which pays a small fee share on each fill. No custody fee and no fee in the contracts.
+
+<img width="1429" height="658" alt="Builder code revenue" src="https://github.com/user-attachments/assets/cc278876-a420-4639-8faf-390451704245" />
+
+The yield strategy is backed by an earlier funding-carry backtest (~11%): [BACKTEST_REPO_URL]
+
+## Built for this hackathon
+
+- **New:** the Uniswap v4 pool, `OracleGuardHook`, `SwapHelper`, the guarded rotation path, the AI agent and guardrails, the whole frontend, and a fresh redeploy of the contracts with real testnet USDG.
+- **Carried over:** the hub/spoke vault design from our earlier prototype.
 
 ## What is real and what is simulated
 
 | Part | Status |
 |---|---|
-| Uniswap v4 pool, hook and swaps on Robinhood Chain testnet | **Real**, on-chain, linked above |
+| Uniswap v4 pool, hook and swaps on Robinhood Chain testnet | **Real**, linked above |
 | Hyperliquid strategies on testnet (carry, lending, HLP) | **Real** testnet positions, no simulated yield |
-| Morpho USDG market | **Mock** (`MockMorpho`) on testnet |
-| Price feed for the hook | **Mock** feed on testnet, anchored to the pool price by the backend |
-| Pool price vs market price | Testnet pool price differs from the real TSLA price |
-| "Run demo rotation" button | **Testnet-only** trigger so the swap path can be shown without waiting for the market |
+| Morpho USDG market | **Mock** (`MockMorpho`) |
+| Price feed for the hook | **Mock** feed, anchored to the pool price by the backend |
+| Pool price vs market price | The testnet pool price differs from the real TSLA price |
+| "Run demo rotation" button | **Testnet-only** trigger to show the swap path on demand |
 | Stock vault | One depositor per token in practice; TSLA only |
 
-## Contracts
+## Deployments
 
-| Contract | Chain | Role |
+| Component | Where | Address / link |
 |---|---|---|
-| `HubVault` | HyperEVM testnet | Holds user funds for the Hyperliquid strategies. Address in `docs/contracts.md`. |
-| `StockVault` | Robinhood testnet | Holds stock tokens, runs guarded rotations. `0x34E38c7Fb5900D63Ac45b1C662f17F1813944425` |
-| `OracleGuardHook` | Robinhood testnet | Uniswap v4 hook. `0x34CC1dA5bdA31D5f981Cbf911873768153cD00c0` |
-| `SwapHelper` | Robinhood testnet | Routes swaps through the pool and the hook |
-| `MockFeed`, `MockMorpho` | Robinhood testnet | Testnet stand-ins for the oracle and the Morpho market |
+| Frontend | Vercel | https://frontend-liart-one-24.vercel.app/ |
+| Backend API | Railway | https://steady-production-469ecb4f.up.railway.app |
+| `HubVault` | HyperEVM testnet | See `docs/contracts.md` |
+| `StockVault` | Robinhood Chain testnet | [`0x34E38c7Fb5900D63Ac45b1C662f17F1813944425`](https://explorer.testnet.chain.robinhood.com/address/0x34E38c7Fb5900D63Ac45b1C662f17F1813944425) |
+| `OracleGuardHook` | Robinhood Chain testnet | [`0x34CC1dA5bdA31D5f981Cbf911873768153cD00c0`](https://explorer.testnet.chain.robinhood.com/address/0x34CC1dA5bdA31D5f981Cbf911873768153cD00c0) |
+| `SwapHelper` | Robinhood Chain testnet | Routes swaps through the pool and the hook. See `docs/contracts.md` |
+| `MockFeed`, `MockMorpho` | Robinhood Chain testnet | Testnet stand-ins for the oracle and the Morpho market. See `docs/contracts.md` |
 
 ## Run it locally
 
@@ -158,24 +157,20 @@ cd backend && npm install && npx tsx src/api/server.ts
 cd frontend && npm install && npm run dev
 ```
 
-Contracts are deployed with `contracts/script/DeployRobinhood.s.sol` (see `contracts/.env` for the required variables).
-
-## Repo layout
+Contracts are deployed with `contracts/script/DeployRobinhood.s.sol` (variables in `contracts/.env`).
 
 ```
 contracts/   Solidity: hub, StockVault, OracleGuardHook, SwapHelper, Forge tests
 backend/     Node + TypeScript: AI agent, guardrails, rotation, keeper, API
 frontend/    Next.js app and landing page
-docs/        Contract addresses and design notes
+docs/        Contract addresses, design notes and images
 ```
 
 ## Future scope
 
-- Agent-managed liquidity provision on the Uniswap v4 pool. Today liquidity is seeded once at deploy.
-- A multi-depositor stock vault with per-user accounting, and more stock tokens.
-- A validator / threshold-signing design so no single operator key can move funds: [DESIGN_DOC_LINK]
+No keys on any server: a validator network (t-of-n nodes in secure enclaves) verifies every move against the user's signed goal and signs together, so no full key ever exists. The on-chain guard and a watchtower bound the worst case.
+
+- Agent-managed liquidity on the Uniswap v4 pools. Today liquidity is seeded once at deploy.
+- Signed goals (EIP-712), key tiers, and fast lanes for de-risking with slow lanes for new risk.
+- A multi-depositor stock vault with per-user accounting, and more stock tokens and venues.
 - A production oracle in place of the testnet feed, Chainlink CRE automation, and audits before any mainnet use.
-
-## Team
-
-[TEAM_NAMES]
