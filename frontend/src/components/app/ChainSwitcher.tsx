@@ -13,7 +13,7 @@ export function ChainSwitcher() {
   const { switchChain, isPending, variables } = useSwitchChain();
 
   return (
-    <div className="flex items-center rounded-full border border-line p-0.5 text-xs">
+    <div className="flex items-center rounded-full border border-rule bg-white p-0.5 text-xs">
       {CHAINS.map(({ chain, label }) => {
         const active = chainId === chain.id;
         const switching = isPending && variables?.chainId === chain.id;
@@ -22,16 +22,12 @@ export function ChainSwitcher() {
             key={chain.id}
             disabled={active || isPending}
             onClick={() => switchChain({ chainId: chain.id })}
-            className={`flex items-center gap-2 rounded-full px-3 py-1.5 transition-colors ${
-              active
-                ? "bg-field text-starlight"
-                : "text-muted hover:text-starlight"
+            className={`flex items-center gap-2 rounded-full px-3 py-2 transition-colors ${
+              active ? "bg-wash text-ink" : "text-ink-muted hover:text-ink"
             }`}
           >
             <span
-              className={`h-2 w-2 rounded-full ${
-                active ? "bg-mint" : "bg-line-strong"
-              }`}
+              className={`h-2 w-2 rounded-full ${active ? "bg-accent" : "bg-rule-strong"}`}
             />
             {switching ? "Switching..." : label}
           </button>

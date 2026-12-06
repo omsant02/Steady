@@ -7,17 +7,17 @@ import { useChat } from "@/lib/useChat";
 import { ConnectButton } from "@/components/app/ConnectButton";
 
 const INTRO =
-  "Hi, I'm Steady. I put your money to work inside hard risk limits and explain every move I make. Connect your wallet and we can start.";
+  "Hi, I’m Steady. I put your money to work inside hard risk limits and explain every move I make. Connect your wallet and we can start.";
 
 function Bubble({ role, text }: { role: "user" | "assistant"; text: string }) {
   const mine = role === "user";
   return (
     <div className={`flex ${mine ? "justify-end" : "justify-start"}`}>
       <div
-        className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+        className={`max-w-[88%] px-4 py-3 text-[14.5px] leading-[1.55] ${
           mine
-            ? "whitespace-pre-wrap bg-gold text-gold-ink"
-            : "border border-line bg-deep text-starlight"
+            ? "whitespace-pre-wrap rounded-[14px] rounded-br-sm bg-ink text-white"
+            : "rounded-[14px] rounded-bl-sm border border-rule bg-paper text-ink"
         }`}
       >
         {mine ? (
@@ -25,23 +25,15 @@ function Bubble({ role, text }: { role: "user" | "assistant"; text: string }) {
         ) : (
           <ReactMarkdown
             components={{
-              p: ({ children }) => (
-                <p className="mb-2 last:mb-0">{children}</p>
-              ),
+              p: ({ children }) => <p className="mb-2 last:mb-0">{children}</p>,
               ul: ({ children }) => (
-                <ul className="mb-2 list-disc space-y-1 pl-5 last:mb-0">
-                  {children}
-                </ul>
+                <ul className="mb-2 list-disc space-y-1 pl-5 last:mb-0">{children}</ul>
               ),
               ol: ({ children }) => (
-                <ol className="mb-2 list-decimal space-y-1 pl-5 last:mb-0">
-                  {children}
-                </ol>
+                <ol className="mb-2 list-decimal space-y-1 pl-5 last:mb-0">{children}</ol>
               ),
               strong: ({ children }) => (
-                <strong className="font-semibold text-starlight">
-                  {children}
-                </strong>
+                <strong className="font-semibold text-ink">{children}</strong>
               ),
             }}
           >
@@ -83,15 +75,13 @@ export function ChatPanel() {
   }
 
   return (
-    <section className="flex h-[560px] flex-col rounded-2xl border border-line bg-field lg:h-[calc(100vh-9rem)]">
-      <header className="border-b border-line px-5 py-4">
-        <h2 className="font-display text-lg font-semibold">Ask Steady</h2>
+    <section className="flex h-[560px] flex-col rounded-[20px] border border-rule bg-white lg:h-[calc(100vh-9rem)]">
+      <header className="flex items-center justify-between border-b border-rule px-5 py-4">
+        <h2 className="m-0 text-[15px] font-medium">Ask Steady</h2>
+        <span className="font-steady-mono text-xs text-ink-muted">AI agent</span>
       </header>
 
-      <div
-        ref={scrollRef}
-        className="flex-1 space-y-3 overflow-y-auto px-5 py-4"
-      >
+      <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
         {!isConnected ? (
           <>
             <Bubble role="assistant" text={INTRO} />
@@ -102,7 +92,7 @@ export function ChatPanel() {
         ) : (
           messages.map((m, i) => <Bubble key={i} role={m.role} text={m.text} />)
         )}
-        {busy && <p className="text-sm text-dim">Steady is thinking...</p>}
+        {busy && <p className="text-sm text-ink-muted">Steady is thinking...</p>}
       </div>
 
       {isConnected && (
@@ -113,7 +103,7 @@ export function ChatPanel() {
               type="button"
               disabled={busy}
               onClick={() => void c.run()}
-              className="rounded-full border border-line px-3 py-1 text-xs text-muted transition-colors hover:border-line-strong hover:text-starlight disabled:opacity-50"
+              className="min-h-10 rounded-full border border-rule px-3.5 text-[13px] text-ink-soft transition-colors hover:border-rule-strong hover:text-ink disabled:opacity-50"
             >
               {c.label}
             </button>
@@ -121,22 +111,21 @@ export function ChatPanel() {
         </div>
       )}
 
-      <form onSubmit={onSubmit} className="flex gap-2 border-t border-line p-4">
+      <form onSubmit={onSubmit} className="flex gap-2 border-t border-rule p-4">
         <input
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           disabled={!isConnected || busy}
+          aria-label="Message Steady"
           placeholder={
-            isConnected
-              ? "Tell Steady what you want to do..."
-              : "Connect your wallet to chat"
+            isConnected ? "Tell Steady what you want to do..." : "Connect your wallet to chat"
           }
-          className="flex-1 rounded-full border border-line bg-deep px-4 py-2 text-sm text-starlight outline-none focus:border-gold disabled:opacity-60"
+          className="min-h-11 min-w-0 flex-1 rounded-[10px] border border-rule bg-paper px-3.5 text-sm text-ink outline-none focus:border-accent disabled:opacity-60"
         />
         <button
           type="submit"
           disabled={!isConnected || busy || !draft.trim()}
-          className="rounded-full bg-gold px-4 py-2 text-sm font-medium text-gold-ink disabled:opacity-50"
+          className="min-h-11 rounded-[10px] bg-ink px-5 text-sm font-medium text-white disabled:opacity-50"
         >
           Send
         </button>
