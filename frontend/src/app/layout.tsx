@@ -1,5 +1,10 @@
 import type { Metadata } from "next";
-import { Bricolage_Grotesque, Hanken_Grotesk } from "next/font/google";
+import {
+  Bricolage_Grotesque,
+  Geist,
+  Geist_Mono,
+  Hanken_Grotesk,
+} from "next/font/google";
 import "./globals.css";
 
 const bricolage = Bricolage_Grotesque({
@@ -14,17 +19,32 @@ const hanken = Hanken_Grotesk({
   display: "swap",
 });
 
+const geist = Geist({
+  subsets: ["latin"],
+  variable: "--font-geist",
+  display: "swap",
+});
+
+const geistMono = Geist_Mono({
+  subsets: ["latin"],
+  variable: "--font-geist-mono",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  title: "Steady: calm, guarded savings and investing",
+  title: "Steady: an AI fund manager for crypto and stock tokens",
   description:
-    "An AI agent puts your savings to work across Hyperliquid and Robinhood Chain, inside hard limits enforced in code. It proposes, you approve, and every move is explained.",
+    "Tell Steady what you’re saving for. An AI agent spreads your money across crypto strategies and stock tokens, inside limits enforced on-chain. You approve every move.",
 };
 
 export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={`${bricolage.variable} ${hanken.variable}`}>
+    <html
+      lang="en"
+      className={`${bricolage.variable} ${hanken.variable} ${geist.variable} ${geistMono.variable}`}
+    >
       <body className="bg-midnight font-sans text-starlight antialiased">
         {children}
       </body>
