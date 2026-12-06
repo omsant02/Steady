@@ -12,7 +12,7 @@ import {
 } from "../hyperliquid/hl.js";
 import { getRealPositions } from "../hyperliquid/positions.js";
 import { hubDeployPct } from "../config.js";
-import { hubInvestRoomUsd, minCarryOpenUsd } from "./capacity.js";
+import { getCarryPlan, hubInvestRoomUsd, minCarryOpenUsd } from "./capacity.js";
 import { executeHyperliquid } from "./hlExecute.js";
 import {
   CAPS,
@@ -148,7 +148,7 @@ export const toolDeclarations = [
     type: "function",
     name: "get_portfolio",
     description:
-      "The user's mode (savings or goals), risk tier, deployable funds, how those funds split between Hyperliquid and Robinhood Chain, how much of the Hyperliquid funds may be deployed and how much room is left, the real Hyperliquid positions (lending, HLP, carry), their stock-token holdings (with how much of each is already in USDG), current allocation (percent per strategy), the caps for their tier, and the goal when the mode is goals.",
+      "The user's mode (savings or goals), risk tier, deployable funds, how those funds split between Hyperliquid and Robinhood Chain, how much of the Hyperliquid funds may be deployed and how much room is left, the carry plan (whether carry can open now and at what size, worked out in code), the real Hyperliquid positions (lending, HLP, carry), their stock-token holdings (with how much of each is already in USDG), current allocation (percent per strategy), the caps for their tier, and the goal when the mode is goals.",
     parameters: {
       type: "object",
       properties: {
@@ -313,6 +313,9 @@ async function getPortfolio(args: Record<string, unknown>) {
     );
   }
 
+  // Whether carry can open now and at what size, worked out in code so the model does no sums.
+  const carry = await getCarryPlan(roomUsd, funds.usd, positions?.carryUsd ?? 0);
+
   const rh = await getHoldings(user).catch(() => null);
   const recent = (await readDecisions(3)).map((d) => ({
     time: d.time,
@@ -362,6 +365,7 @@ async function getPortfolio(args: Record<string, unknown>) {
           carryUsd: round2(positions.carryUsd),
         }
       : null,
+    carry,
     stockHoldings: rh
       ? rh.holdings
           .filter((h) => h.units > 0n)

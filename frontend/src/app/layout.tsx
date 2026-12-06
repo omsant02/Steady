@@ -15,8 +15,9 @@ const hanken = Hanken_Grotesk({
 });
 
 export const metadata: Metadata = {
-  title: "NovaSIP: automated investing for your savings goals",
-  description: "An AI agent that optimizes your savings across Hyperliquid and Robinhood Chain, rebalances within hard limits, and explains every move.",
+  title: "Steady: calm, guarded savings and investing",
+  description:
+    "An AI agent puts your savings to work across Hyperliquid and Robinhood Chain, inside hard limits enforced in code. It proposes, you approve, and every move is explained.",
 };
 
 export default function RootLayout({

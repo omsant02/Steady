@@ -36,10 +36,10 @@ export function PlanStats({ plan, tierLabel }: Props) {
   return (
     <>
       <div className="flex flex-wrap gap-6">
-        <Stat label="Monthly deposit" value={usd(plan.pmt)} accent />
+        <Stat label="Monthly auto-invest" value={usd(plan.pmt)} accent />
         <Stat label="You put in" value={usd(plan.deposited)} />
         <Stat
-          label="Nova aims to add"
+          label="Steady aims to add"
           value={usd(plan.earned)}
           note={`${plan.apy}% a year on a growing balance`}
         />

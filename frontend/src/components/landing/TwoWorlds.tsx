@@ -7,7 +7,7 @@ export function TwoWorlds() {
     <Section id="worlds" tone="deep" className="flex flex-col gap-14">
       <SectionHeading
         title="When crypto bleeds, your stocks don't."
-        body="Nova invests across both markets, in one plan."
+        body="Steady invests across both markets, in one plan."
       />
       <div className="flex flex-wrap gap-6">
         <ChainCard

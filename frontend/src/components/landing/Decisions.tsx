@@ -12,7 +12,7 @@ const STOCKS: Stock[] = [
   { symbol: "NFLX", pct: 10 },
 ];
 
-// Nova sells everything at 80% or higher, half from 65%, and holds below that.
+// Steady sells everything at 80% or higher, half from 65%, and holds below that.
 const THRESHOLDS = [65, 80];
 
 function decide(pct: number) {
@@ -52,7 +52,7 @@ export function Decisions() {
     <Section id="decisions">
       <SectionHeading
         title="Every move comes with a reason."
-        body="Nova checks where each stock sits in its 52-week range, then decides one stock at a time."
+        body="Steady checks where each stock sits in its 52-week range, then decides one stock at a time."
       />
       <ul className="mt-14 flex flex-col divide-y divide-line border-y border-line">
         {STOCKS.map((s) => {
@@ -81,8 +81,9 @@ export function Decisions() {
         })}
       </ul>
       <p className="mt-6 max-w-[620px] text-base leading-relaxed text-dim">
-        At 80% of its yearly range or higher, Nova sells a stock into dollars
-        that earn interest. From 65%, it sells half. Below that, it holds.
+        At 80% of its yearly range or higher, Steady sells a stock into dollars
+        that earn interest. From 65%, it sells half. Below that, it holds. It
+        buys the stock back only if it gets at least as many tokens as it sold.
         Values from a real testnet run.
       </p>
     </Section>

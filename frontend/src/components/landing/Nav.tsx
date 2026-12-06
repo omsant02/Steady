@@ -7,7 +7,7 @@ export function Nav() {
       <Logo />
       <nav className="flex flex-wrap items-center gap-8 text-base text-muted">
         <a href="#decisions" className="hover:text-starlight">
-          How Nova decides
+          How Steady decides
         </a>
         <a href="#limits" className="hover:text-starlight">
           Limits

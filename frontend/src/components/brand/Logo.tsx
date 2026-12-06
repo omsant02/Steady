@@ -10,12 +10,12 @@ export function Logo({ size = "md" }: Props) {
   const text = size === "md" ? "text-2xl" : "text-xl";
 
   return (
-    <Link href="/" className="flex items-center gap-2.5" aria-label="NovaSIP home">
+    <Link href="/" className="flex items-center gap-2.5" aria-label="Steady home">
       <StarMark size={mark} className="text-gold" />
       <span
         className={`font-display font-bold tracking-[-0.03em] ${text}`}
       >
-        Nova<span className="font-medium">SIP</span>
+        Steady
       </span>
     </Link>
   );

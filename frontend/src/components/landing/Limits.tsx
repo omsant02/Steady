@@ -21,7 +21,7 @@ const ROWS: { name: string; why: string; caps: [number, number, number] }[] = [
   },
   {
     name: "Directional",
-    why: "Price risk, so it is off for conservative plans.",
+    why: "Price risk, so it is off for conservative plans. Switched off for every plan in this version.",
     caps: [0, 10, 25],
   },
   {
@@ -78,9 +78,11 @@ export function Limits() {
         </table>
       </div>
       <p className="mt-6 max-w-[620px] text-base leading-relaxed text-dim">
-        These are maximums per strategy, not a recommended mix. Nova only uses
-        funds on the chain they were deposited on, and never moves more than
-        20% of your portfolio in one cycle.
+        These are maximums per strategy, not a recommended mix. Steady only
+        uses funds on the chain they were deposited on, never moves more than
+        20% of your portfolio in one cycle, and only puts part of your USDC to
+        work so the rest is always ready to withdraw. The guards also never
+        force a sale: they only block increases.
       </p>
     </Section>
   );

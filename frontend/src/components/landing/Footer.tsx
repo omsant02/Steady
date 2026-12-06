@@ -10,7 +10,7 @@ export function Footer() {
           promises. Not financial advice.
         </p>
         <a
-          href="https://github.com/omsant02/NovaSIP"
+          href="https://github.com/omsant02/Steady"
           className="text-sm text-muted hover:text-starlight"
         >
           Open source on GitHub
