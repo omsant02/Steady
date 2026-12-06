@@ -22,6 +22,7 @@ import { getStockYield } from "../agent/morpho.js";
 import { getRhStatus } from "../chain/rhStatus.js";
 import { setShockPct } from "../chain/priceShock.js";
 import { creditSurplusYield, rotateBySymbol } from "../chain/rotation.js";
+import { demoRotate } from "./demoRotate.js";
 
 const PORT = Number(process.env.PORT ?? process.env.API_PORT ?? 8787);
 const KEEPER_MIN = Number(process.env.KEEPER_INTERVAL_MIN ?? 60);
@@ -313,6 +314,27 @@ const server = http.createServer(async (req, res) => {
           return [...unwound, ...credited];
         });
         return send(res, 200, { ok: true, actions });
+      } finally {
+        running.delete(user);
+      }
+    }
+
+        // Testnet demo trigger: a real rotation through the Uniswap v4 swap path, logged as a decision.
+    if (req.method === "POST" && path === "/api/demo-rotate") {
+      const body = await readBody(req);
+      const symbol = String(body.symbol ?? "TSLA").toUpperCase();
+      const pct = typeof body.pct === "number" ? body.pct : 50;
+      if (!STOCK_SYMBOLS.includes(symbol))
+        return send(res, 400, { error: "unknown stock token" });
+      if (pct < 0 || pct > 100)
+        return send(res, 400, { error: "pct must be between 0 and 100" });
+      if (running.has(user))
+        return send(res, 409, {
+          error: "Steady is busy with a review, try again in a moment",
+        });
+      running.add(user);
+      try {
+        return send(res, 200, await demoRotate(user, symbol, pct));
       } finally {
         running.delete(user);
       }
