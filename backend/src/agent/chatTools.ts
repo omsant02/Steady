@@ -14,6 +14,7 @@ type PlanFields = {
   goalName?: string;
   targetUsd?: number;
   goalMonth?: string; // YYYY-MM
+  monthlyUsd?: number; // monthly auto-invest the user agreed to
 };
 
 // What the frontend is asked to do. Chat never moves money itself: the user signs in their wallet.
@@ -27,6 +28,7 @@ export type ChatAction =
       goalName?: string;
       targetUsd?: number;
       goalMonth?: string;
+      monthlyUsd?: number;
     }
   | { type: "withdraw"; amountUsd?: number } // amount omitted = everything that can leave now
   | { type: "withdraw_stock"; symbol: string };
@@ -46,6 +48,11 @@ const planProps = {
   goalMonth: {
     type: "string",
     description: "Goals mode only. Target month as YYYY-MM",
+  },
+  monthlyUsd: {
+    type: "number",
+    description:
+      "Goals mode only. The monthly auto-invest in USD that you and the user agreed on in the plan summary. Always include it for a goal when a monthly amount was discussed.",
   },
 };
 
@@ -86,7 +93,7 @@ export const clientTools = [
     type: "function",
     name: "update_plan",
     description:
-      "Change the user's saved plan: switch between savings and goals, change the risk level, or edit the goal. Include only fields that change. Switching to goals needs a target and a month.",
+      "Change the user's saved plan: switch between savings and goals, change the risk level, or edit the goal or the monthly amount. Include only fields that change. Switching to goals needs a target and a month.",
     parameters: { type: "object", properties: planProps },
   },
   {
@@ -129,15 +136,16 @@ function parsePlan(args: Record<string, any>): Parsed {
   if (!(targetUsd > 0)) return { error: "a goal needs a positive target" };
   if (!MONTH.test(String(args.goalMonth)))
     return { error: "the target month must be YYYY-MM" };
-  return {
-    plan: {
-      mode: "goals",
-      tier: args.tier,
-      goalName: String(args.goalName ?? "My goal"),
-      targetUsd,
-      goalMonth: String(args.goalMonth),
-    },
+
+  const plan: PlanFields = {
+    mode: "goals",
+    tier: args.tier,
+    goalName: String(args.goalName ?? "My goal"),
+    targetUsd,
+    goalMonth: String(args.goalMonth),
   };
+  if (Number(args.monthlyUsd) > 0) plan.monthlyUsd = Number(args.monthlyUsd);
+  return { plan };
 }
 
 // Turns a model tool call into an action for the frontend, or an error the model can read.
@@ -188,6 +196,7 @@ export function handleClientTool(
     if (Number(args.targetUsd) > 0) action.targetUsd = Number(args.targetUsd);
     if (MONTH.test(String(args.goalMonth)))
       action.goalMonth = String(args.goalMonth);
+    if (Number(args.monthlyUsd) > 0) action.monthlyUsd = Number(args.monthlyUsd);
     if (action.mode === "goals" && !(action.targetUsd && action.goalMonth))
       return { error: "switching to goals needs a target and a target month" };
     actions.push(action);
